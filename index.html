@@ -4,14 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Gold App Web</title>
-    
+
     <link rel="apple-touch-icon" href="logo.jpeg">
-    
+
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="mobile-web-app-capable" content="yes">
-    
-    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
     <style>
         /* Window.clearcolor = (0.08, 0.08, 0.08, 1) Karşılığı */
         body {
@@ -26,7 +24,6 @@
             min-height: 100vh;
             box-sizing: border-box;
         }
-
         /* Kivy BoxLayout ve GridLayout Düzeni */
         .root-container {
             width: 100%;
@@ -42,7 +39,6 @@
             gap: 12px;
             width: 100%;
         }
-
         /* GoldCard Tasarımı (Color(0.16, 0.16, 0.16, 1) ve radius=[18]) */
         .gold-card {
             background-color: #292929;
@@ -56,7 +52,6 @@
             align-items: center;
             text-align: center;
         }
-
         /* Kivy Label font_size="28sp", bold=True */
         .card-title {
             font-size: 20px;
@@ -72,7 +67,6 @@
             color: #4cff4c;
             margin: 0;
         }
-
         /* Kivy TextInput Tasarımının Birebir Aynısı */
         .card-entry {
             width: 90%;
@@ -87,7 +81,6 @@
             outline: none;
             box-sizing: border-box;
         }
-
         /* Kivy result_label color=(1, 0.85, 0.2, 1) */
         .card-result {
             font-size: 20px;
@@ -95,7 +88,6 @@
             color: #ffd933;
             margin: 0;
         }
-
         /* YENİLE Butonu (background_color=(0.15, 0.45, 0.9, 1)) */
         .refresh-btn {
             width: 50%;
@@ -114,7 +106,6 @@
         .refresh-btn:active {
             background-color: #1a59b8;
         }
-
         /* TOPLAM Label (font_size="32sp", color=(1, 0.82, 0.15, 1)) */
         .total-label {
             font-size: 26px;
@@ -131,7 +122,6 @@
             text-align: center;
             margin: 0;
         }
-
         /* STATUS Label */
         .status-label {
             font-size: 16px;
@@ -152,9 +142,8 @@
     </style>
 </head>
 <body>
-
 <div class="root-container">
-    
+
     <div class="grid-layout">
         <div class="gold-card">
             <p class="card-title">ÇEYREK</p>
@@ -162,21 +151,18 @@
             <input type="number" inputmode="numeric" class="card-entry" id="entry-CEYREK" value="0">
             <p class="card-result" id="result-CEYREK">0</p>
         </div>
-
         <div class="gold-card">
             <p class="card-title">YARIM</p>
             <p class="card-price" id="price-YARIM">0</p>
             <input type="number" inputmode="numeric" class="card-entry" id="entry-YARIM" value="0">
             <p class="card-result" id="result-YARIM">0</p>
         </div>
-
         <div class="gold-card">
             <p class="card-title">TAM</p>
             <p class="card-price" id="price-TAM">0</p>
             <input type="number" inputmode="numeric" class="card-entry" id="entry-TAM" value="0">
             <p class="card-result" id="result-TAM">0</p>
         </div>
-
         <div class="gold-card">
             <p class="card-title">ATA</p>
             <p class="card-price" id="price-ATA">0</p>
@@ -184,7 +170,6 @@
             <p class="card-result" id="result-ATA">0</p>
         </div>
     </div>
-
     <button class="refresh-btn" id="refresh-btn">YENİLE</button>
     <p class="total-label" id="total-label">TOPLAM: 0</p>
     <p class="gram-label" id="gram-label">GRAM ALTIN: 0,00</p>
@@ -192,11 +177,12 @@
     <p class="error-label" id="error-label"></p>
 
 </div>
-
 <script>
     // =========================================================
     // AYARLAR VE DEĞİŞKENLER
     // =========================================================
+    const PRICES_API_URL = "https://altin-price-backend.onrender.com/api/prices";
+
     let prices = {
         "CEYREK": 0,
         "YARIM": 0,
@@ -205,8 +191,8 @@
         "GRAM": 0
     };
 
-    let socket = null;
     let connectedOnce = false;
+    let requestInProgress = false;
 
     const keys = ["CEYREK", "YARIM", "TAM", "ATA"];
 
@@ -233,25 +219,26 @@
     // HESAPLAMA VE UI GÜNCELLEME
     // =========================================================
     function formatMoney(value, decimals = 0) {
-        let options = { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
-        let formatted = Number(value).toLocaleString('de-DE', options);
-        return formatted;
+        const options = {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals
+        };
+        return Number(value).toLocaleString("de-DE", options);
     }
 
     function updateUI() {
         let total = 0;
 
         keys.forEach(key => {
-            let price = prices[key];
+            const price = prices[key];
             document.getElementById("price-" + key).innerText = formatMoney(price);
 
-            let entryText = document.getElementById("entry-" + key).value.trim();
-            let amount = entryText === "" ? 0 : parseInt(entryText);
+            const entryText = document.getElementById("entry-" + key).value.trim();
+            let amount = entryText === "" ? 0 : parseInt(entryText, 10);
             if (isNaN(amount)) amount = 0;
 
-            let result = Math.round(price * amount);
+            const result = Math.round(price * amount);
             total += result;
-
             document.getElementById("result-" + key).innerText = formatMoney(result);
         });
 
@@ -260,69 +247,88 @@
     }
 
     // =========================================================
-    // SOCKET BAĞLANTISI
+    // FİYAT VERİSİ (Render backend -> HEMENDOVIZ -> Harem Altın)
+    // Yalnızca uygulama açıldığında ve YENİLE'ye basıldığında çalışır.
+    // Otomatik yenileme veya yeniden bağlanma yoktur.
     // =========================================================
-    function connectSocket() {
-        document.getElementById("status-label").innerText = "Sunucuya bağlanılıyor...";
-        document.getElementById("status-label").style.color = "#b3b3b3";
-        document.getElementById("error-label").innerText = "";
+    async function fetchPrices() {
+        if (requestInProgress) return;
+        requestInProgress = true;
 
-        if (socket) {
-            try { socket.disconnect(); } catch(e) {}
-        }
+        const statusLabel = document.getElementById("status-label");
+        const errorLabel = document.getElementById("error-label");
+        const refreshButton = document.getElementById("refresh-btn");
 
-        socket = io("https://hrmsocketonly.haremaltin.com", {
-    transports: ["polling"],
-    reconnection: false,
-    timeout: 15000,
-    forceNew: true
-});
+        statusLabel.innerText = "Veriler alınıyor...";
+        statusLabel.style.color = "#b3b3b3";
+        errorLabel.innerText = "";
+        refreshButton.disabled = true;
 
-        socket.on("price_changed", function(msg) {
-            try {
-                let d = msg.data || {};
-
-                let newPrices = {
-                    "CEYREK": Math.round(parseFloat(d.CEYREK_ESKI?.alis || 0)),
-                    "YARIM": Math.round(parseFloat(d.YARIM_ESKI?.alis || 0)),
-                    "TAM": Math.round(parseFloat(d.TEK_ESKI?.alis || 0)),
-                    "ATA": Math.round(parseFloat(d.ATA_ESKI?.alis || 0)),
-                    "GRAM": parseFloat(d.KULCEALTIN?.alis || 0)
-                };
-
-                if (newPrices.CEYREK === 0 && newPrices.YARIM === 0 && newPrices.TAM === 0 && newPrices.ATA === 0) {
-                    return;
+        try {
+            const requestUrl = PRICES_API_URL + "?t=" + Date.now();
+            const response = await fetch(requestUrl, {
+                method: "GET",
+                cache: "no-store",
+                headers: {
+                    "Accept": "application/json"
                 }
+            });
 
-                prices = newPrices;
-                connectedOnce = true;
+            const responseText = await response.text();
+            let payload;
 
-                document.getElementById("status-label").innerText = "Veriler alındı!";
-                document.getElementById("status-label").style.color = "#33ff33";
-                document.getElementById("error-label").innerText = "";
-
-                updateUI();
-                socket.disconnect();
-
-            } catch (err) {
-                document.getElementById("status-label").innerText = "Veriler alınamadı!";
-                document.getElementById("status-label").style.color = "#ff3333";
-                document.getElementById("error-label").innerText = "Veri parse hatası: " + err.message;
+            try {
+                payload = JSON.parse(responseText);
+            } catch (_) {
+                throw new Error("Sunucudan geçerli JSON yanıtı alınamadı. HTTP " + response.status);
             }
-        });
 
-        socket.on("connect_error", function(err) {
-            document.getElementById("status-label").innerText = connectedOnce ? "Veriler alınamadı!" : "Veriler bekleniyor...";
-            document.getElementById("status-label").style.color = connectedOnce ? "#ff3333" : "#b3b3b3";
-            document.getElementById("error-label").innerText = "Bağlantı hatası: " + err.message;
-        });
+            if (!response.ok) {
+                throw new Error(payload.detail || payload.message || ("HTTP " + response.status));
+            }
+
+            if (payload.ok !== true || !payload.data || typeof payload.data !== "object") {
+                throw new Error("Sunucu yanıtında beklenen fiyat verisi bulunamadı.");
+            }
+
+            const newPrices = {
+                "CEYREK": Number(payload.data.CEYREK),
+                "YARIM": Number(payload.data.YARIM),
+                "TAM": Number(payload.data.TAM),
+                "ATA": Number(payload.data.ATA),
+                "GRAM": Number(payload.data.GRAM)
+            };
+
+            for (const key of Object.keys(newPrices)) {
+                if (!Number.isFinite(newPrices[key]) || newPrices[key] <= 0) {
+                    throw new Error("Geçersiz veya eksik fiyat verisi: " + key);
+                }
+            }
+
+            prices = newPrices;
+            connectedOnce = true;
+            updateUI();
+
+            statusLabel.innerText = "Veriler alındı!";
+            statusLabel.style.color = "#33ff33";
+            errorLabel.innerText = "";
+
+        } catch (err) {
+            statusLabel.innerText = connectedOnce ? "Veriler alınamadı!" : "Veriler bekleniyor...";
+            statusLabel.style.color = connectedOnce ? "#ff3333" : "#b3b3b3";
+            errorLabel.innerText = "Veri alma hatası: " + (err && err.message ? err.message : String(err));
+
+        } finally {
+            requestInProgress = false;
+            refreshButton.disabled = false;
+        }
     }
 
     // =========================================================
     // TETİKLEYİCİLER (EVENTS)
     // =========================================================
     document.getElementById("refresh-btn").addEventListener("click", function() {
-        connectSocket();
+        fetchPrices();
     });
 
     keys.forEach(key => {
@@ -335,7 +341,7 @@
     window.addEventListener("DOMContentLoaded", function() {
         loadInputs();
         updateUI();
-        connectSocket();
+        fetchPrices();
     });
 </script>
 
