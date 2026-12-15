@@ -1,27 +1,25 @@
 # -*- coding: utf-8 -*-
-"""One-shot Harem Altin Socket.IO -> HTTP JSON bridge for the Gold App."""
+"""Harem Altin price bridge: HEMENDOVIZ public snapshot -> HTTP JSON."""
 
+import json
 import math
 import threading
+import time
 from typing import Any
-import logging
-import websocket
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
-logging.basicConfig(level=logging.DEBUG)
-websocket.enableTrace(True)
-
-import socketio
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 
-HAREM_SOCKET_URL = "https://hrmsocketonly.haremaltin.com"
-SOCKET_TIMEOUT_SECONDS = 15
-
-# Only the GitHub Pages origin hosting the existing frontend is allowed.
+# HEMENDOVIZ exposes the live Harem Altin snapshot used by its Harem page.
+# The browser frontend calls this backend; this backend calls HEMENDOVIZ server-to-server.
+HEMENDOVIZ_LATEST_URL = "https://hemendoviz.com/harem/latest"
+HTTP_TIMEOUT_SECONDS = 15
 FRONTEND_ORIGIN = "https://atakanbasturkcodes.github.io"
 
-app = FastAPI(title="Altin App Price Backend", version="1.0.0")
+app = FastAPI(title="Altin App Price Backend", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[FRONTEND_ORIGIN],
@@ -30,89 +28,71 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Prevent two rapid YENILE clicks from opening simultaneous upstream sockets.
 _fetch_lock = threading.Lock()
 
 
-def _to_positive_float(container: dict[str, Any], key: str) -> float:
-    raw = container.get(key)
+def _positive_number(item: Any, code: str) -> float:
+    if not isinstance(item, dict):
+        raise ValueError(f"Kaynak veride {code} nesnesi bulunamadi.")
+
+    raw = item.get("alis")
     if raw is None or raw == "":
-        raise ValueError(f"Fiyat alanı eksik: {key}")
+        raise ValueError(f"Kaynak veride {code}.alis alani eksik.")
+
     value = float(str(raw).replace(",", "."))
     if not math.isfinite(value) or value <= 0:
-        raise ValueError(f"Geçersiz fiyat: {key}={raw!r}")
+        raise ValueError(f"Kaynak veride gecersiz fiyat: {code}.alis={raw!r}")
     return value
 
 
-def _fetch_one_snapshot() -> dict[str, int | float]:
-    """Connect once, accept the first complete valid price_changed packet, disconnect."""
-    received = threading.Event()
-    result: dict[str, Any] = {}
-    callback_error: dict[str, str] = {}
-
-    client = socketio.Client(
-        reconnection=False,
-        logger=True,
-        engineio_logger=True,
+def _fetch_one_snapshot() -> tuple[dict[str, int | float], str | None]:
+    # A changing query parameter prevents an intermediary from reusing an old snapshot.
+    url = f"{HEMENDOVIZ_LATEST_URL}?t={int(time.time() * 1000)}"
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "Referer": "https://hemendoviz.com/harem",
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36"
+            ),
+        },
+        method="GET",
     )
 
-    @client.on("price_changed")
-    def on_price_changed(message: dict[str, Any]) -> None:
-        # Ignore any later packets after the first accepted snapshot.
-        if received.is_set():
-            return
-        try:
-            data = message.get("data", {}) if isinstance(message, dict) else {}
-            if not isinstance(data, dict):
-                raise ValueError("price_changed paketi içinde 'data' nesnesi bulunamadı.")
+    with urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+        status = getattr(response, "status", 200)
+        if status != 200:
+            raise RuntimeError(f"HEMENDOVIZ HTTP yaniti: {status}")
+        raw_body = response.read()
 
-            quarter = _to_positive_float(data.get("CEYREK_ESKI", {}), "alis")
-            half = _to_positive_float(data.get("YARIM_ESKI", {}), "alis")
-            full = _to_positive_float(data.get("TEK_ESKI", {}), "alis")
-            ata = _to_positive_float(data.get("ATA_ESKI", {}), "alis")
-            gram = _to_positive_float(data.get("KULCEALTIN", {}), "alis")
+    payload = json.loads(raw_body.decode("utf-8"))
+    if not isinstance(payload, dict) or payload.get("ok") is not True:
+        raise ValueError("HEMENDOVIZ yaniti beklenen JSON biciminde degil veya ok=false.")
 
-            result.update(
-                {
-                    "CEYREK": int(round(quarter)),
-                    "YARIM": int(round(half)),
-                    "TAM": int(round(full)),
-                    "ATA": int(round(ata)),
-                    "GRAM": gram,
-                }
-            )
-            received.set()
-        except Exception as exc:
-            # A partial/empty packet is not treated as a valid snapshot.
-            callback_error["message"] = str(exc)
+    source_data = payload.get("data")
+    if not isinstance(source_data, dict):
+        raise ValueError("HEMENDOVIZ yanitinda data nesnesi bulunamadi.")
 
-    try:
-        client.connect(
-            HAREM_SOCKET_URL,
-            transports=["websocket"],
-            wait_timeout=SOCKET_TIMEOUT_SECONDS,
-        )
+    quarter = _positive_number(source_data.get("CEYREK_ESKI"), "CEYREK_ESKI")
+    half = _positive_number(source_data.get("YARIM_ESKI"), "YARIM_ESKI")
+    full = _positive_number(source_data.get("TEK_ESKI"), "TEK_ESKI")
+    ata = _positive_number(source_data.get("ATA_ESKI"), "ATA_ESKI")
+    gram = _positive_number(source_data.get("KULCEALTIN"), "KULCEALTIN")
 
-        if not received.wait(timeout=SOCKET_TIMEOUT_SECONDS):
-            detail = callback_error.get("message")
-            if detail:
-                raise TimeoutError(
-                    "Socket bağlantısı kuruldu ancak geçerli fiyat paketi alınamadı. "
-                    f"Son paket açıklaması: {detail}"
-                )
-            raise TimeoutError(
-                f"Socket bağlantısı kuruldu ancak {SOCKET_TIMEOUT_SECONDS} saniye içinde "
-                "price_changed verisi gelmedi."
-            )
-
-        return dict(result)
-
-    finally:
-        try:
-            if client.connected:
-                client.disconnect()
-        except Exception:
-            pass
+    snapshot: dict[str, int | float] = {
+        "CEYREK": int(round(quarter)),
+        "YARIM": int(round(half)),
+        "TAM": int(round(full)),
+        "ATA": int(round(ata)),
+        "GRAM": gram,
+    }
+    updated_at = payload.get("updatedAt")
+    return snapshot, str(updated_at) if updated_at else None
 
 
 @app.get("/")
@@ -125,18 +105,37 @@ def prices() -> dict[str, Any]:
     if not _fetch_lock.acquire(blocking=False):
         raise HTTPException(
             status_code=429,
-            detail="Önceki fiyat isteği henüz tamamlanmadı. Birkaç saniye sonra tekrar deneyin.",
+            detail="Onceki fiyat istegi henuz tamamlanmadi. Birkaç saniye sonra tekrar deneyin.",
         )
 
     try:
         try:
-            snapshot = _fetch_one_snapshot()
-            return {"ok": True, "data": snapshot}
-        except Exception as exc:
-            # Keep the reason visible in the frontend error label for diagnosis.
+            snapshot, source_updated_at = _fetch_one_snapshot()
+            return {
+                "ok": True,
+                "data": snapshot,
+                "source": "Harem Altin (HEMENDOVIZ aktarimi)",
+                "sourceUpdatedAt": source_updated_at,
+            }
+        except HTTPError as exc:
             raise HTTPException(
                 status_code=502,
-                detail=f"Harem Altın Socket.IO bağlantısı/veri alma hatası: {type(exc).__name__}: {exc}",
+                detail=f"HEMENDOVIZ HTTP hatasi: {exc.code} {exc.reason}",
+            ) from exc
+        except URLError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"HEMENDOVIZ baglanti hatasi: {exc.reason}",
+            ) from exc
+        except TimeoutError as exc:
+            raise HTTPException(
+                status_code=504,
+                detail=f"HEMENDOVIZ zaman asimi: {exc}",
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"HEMENDOVIZ veri alma hatasi: {type(exc).__name__}: {exc}",
             ) from exc
     finally:
         _fetch_lock.release()
