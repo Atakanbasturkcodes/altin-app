@@ -45,15 +45,11 @@ def _fetch_one_snapshot() -> dict[str, int | float]:
     result: dict[str, Any] = {}
     callback_error: dict[str, str] = {}
 
-client = socketio.Client(
-
-    reconnection=False,
-
-    logger=True,
-
-    engineio_logger=True,
-
-)
+    client = socketio.Client(
+        reconnection=False,
+        logger=True,
+        engineio_logger=True,
+    )
 
     @client.on("price_changed")
     def on_price_changed(message: dict[str, Any]) -> None:
