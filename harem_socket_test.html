@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harem Altın Socket Bağlantı Testi</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin:0; padding:22px; background:#171717; color:#f3f3f3; font:16px/1.5 Arial,sans-serif; }
+    main { max-width:900px; margin:0 auto; }
+    h1 { font-size:22px; }
+    .panel { background:#262626; border-radius:12px; padding:16px; margin:14px 0; }
+    #status { font-weight:700; color:#bbb; }
+    #detail { color:#ff7777; white-space:pre-wrap; overflow-wrap:anywhere; }
+    pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#101010; padding:14px; border-radius:8px; min-height:100px; }
+    button { background:#2875df; color:white; border:0; border-radius:8px; padding:12px 20px; font-size:16px; font-weight:700; }
+    small { color:#aaa; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Harem Altın – Socket.IO bağlantı testi</h1>
+  <p>Bu sayfa yalnızca bağlantıyı test eder. Mevcut altın panelinin dosyalarına veya görünümüne dokunmaz.</p>
+  <section class="panel">
+    <div><b>Sunucu:</b> https://socket.haremaltin.com:443</div>
+    <div><b>Beklenen olay:</b> price_changed</div>
+    <p id="status">Test başlatılıyor…</p>
+    <div id="detail"></div>
+    <p><button id="retry" type="button">TEKRAR TEST ET</button></p>
+    <small>Her test tek bağlantı kurar. İlk price_changed verisi alınırsa bağlantı kapatılır; otomatik yeniden bağlanma yoktur.</small>
+  </section>
+  <section class="panel">
+    <b>Alınan veri / hata ayrıntısı</b>
+    <pre id="output">Henüz sonuç yok.</pre>
+  </section>
+</main>
+<script>
+(() => {
+  const URL = "https://socket.haremaltin.com:443";
+  const statusEl = document.getElementById("status");
+  const detailEl = document.getElementById("detail");
+  const outputEl = document.getElementById("output");
+  const retryBtn = document.getElementById("retry");
+  let activeSocket = null;
+  let timer = null;
+
+  function stopSocket() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (activeSocket) {
+      const old = activeSocket;
+      activeSocket = null;
+      try { old.disconnect(); } catch (_) {}
+    }
+  }
+
+  function runTest() {
+    stopSocket();
+    statusEl.textContent = "Bağlanıyor…";
+    statusEl.style.color = "#bbb";
+    detailEl.textContent = "";
+    outputEl.textContent = "Sunucu yanıtı bekleniyor…";
+    retryBtn.disabled = true;
+
+    if (typeof io !== "function") {
+      statusEl.textContent = "Socket.IO istemci kütüphanesi yüklenemedi.";
+      detailEl.textContent = "CDN erişimini kontrol edin.";
+      outputEl.textContent = "socket.io client unavailable";
+      retryBtn.disabled = false;
+      return;
+    }
+
+    const socket = io(URL, {
+      transports: ["websocket", "polling"],
+      reconnection: false,
+      timeout: 15000,
+      forceNew: true
+    });
+    activeSocket = socket;
+
+    socket.on("connect", () => {
+      statusEl.textContent = "Socket.IO bağlantısı kuruldu; fiyat verisi bekleniyor…";
+      statusEl.style.color = "#62dc8c";
+      outputEl.textContent = "Bağlantı kuruldu. price_changed olayı bekleniyor…";
+    });
+
+    socket.on("price_changed", (data) => {
+      statusEl.textContent = "BAŞARILI: price_changed verisi alındı.";
+      statusEl.style.color = "#62dc8c";
+      detailEl.textContent = "Bu sunucu adresi tarayıcıdan erişilebilir görünüyor.";
+      outputEl.textContent = JSON.stringify(data, null, 2);
+      retryBtn.disabled = false;
+      stopSocket();
+    });
+
+    socket.on("connect_error", (error) => {
+      statusEl.textContent = "Bağlantı kurulamadı.";
+      statusEl.style.color = "#ff7777";
+      detailEl.textContent = error && error.message ? error.message : String(error);
+      outputEl.textContent = JSON.stringify({
+        message: error && error.message,
+        description: error && error.description,
+        context: error && error.context ? String(error.context) : undefined
+      }, null, 2);
+      retryBtn.disabled = false;
+      stopSocket();
+    });
+
+    socket.on("disconnect", (reason) => {
+      if (statusEl.textContent.indexOf("BAŞARILI") !== 0 && statusEl.textContent !== "Bağlantı kurulamadı.") {
+        statusEl.textContent = "Bağlantı kesildi: " + reason;
+        statusEl.style.color = "#ffbb66";
+      }
+      retryBtn.disabled = false;
+    });
+
+    timer = setTimeout(() => {
+      if (activeSocket === socket) {
+        statusEl.textContent = "15 saniye içinde fiyat olayı gelmedi.";
+        statusEl.style.color = "#ffbb66";
+        detailEl.textContent = "Bağlantı kurulmuş olabilir ancak price_changed alınmadı veya bağlantı kurulamadı.";
+        outputEl.textContent = "TEST TIMEOUT (15 s)";
+        retryBtn.disabled = false;
+        stopSocket();
+      }
+    }, 15000);
+  }
+
+  retryBtn.addEventListener("click", runTest);
+  runTest();
+})();
+</script>
+</body>
+</html>
