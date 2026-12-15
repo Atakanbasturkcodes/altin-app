@@ -4,6 +4,11 @@
 import math
 import threading
 from typing import Any
+import logging
+import websocket
+
+logging.basicConfig(level=logging.DEBUG)
+websocket.enableTrace(True)
 
 import socketio
 from fastapi import FastAPI, HTTPException
