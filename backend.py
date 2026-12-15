@@ -86,19 +86,10 @@ def _fetch_one_snapshot() -> dict[str, int | float]:
             # A partial/empty packet is not treated as a valid snapshot.
             callback_error["message"] = str(exc)
 
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/120.0.0.0 Safari/537.36"
-        )
-    }
-
     try:
         client.connect(
             HAREM_SOCKET_URL,
             transports=["websocket"],
-            headers=headers,
             wait_timeout=SOCKET_TIMEOUT_SECONDS,
         )
 
