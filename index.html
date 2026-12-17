@@ -293,7 +293,7 @@
             frame.setAttribute("aria-hidden", "true");
             frame.tabIndex = -1;
             frame.style.display = "none";
-            frame.srcdoc = \`<!doctype html><meta charset="utf-8"><script>
+            frame.srcdoc = `<!doctype html><meta charset="utf-8"><script>
                 let socket;
                 let received = {};
                 let sent = false;
@@ -353,7 +353,7 @@
                         if (!sent) reportError("Harem Altın bağlantısı kapandı.");
                     }, { once: true });
                 }
-            <\/script>\`;
+            <\/script>`;
             window.addEventListener("message", onMessage);
             document.body.appendChild(frame);
         });
