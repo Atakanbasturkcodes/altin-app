@@ -314,8 +314,8 @@
             errorLabel.innerText = "";
 
         } catch (err) {
-            statusLabel.innerText = connectedOnce ? "Veriler alınamadı!" : "Veriler bekleniyor...";
-            statusLabel.style.color = connectedOnce ? "#ff3333" : "#b3b3b3";
+            statusLabel.innerText = "Veriler alınamadı!";
+            statusLabel.style.color = "#ff3333";
             errorLabel.innerText = "Veri alma hatası: " + (err && err.message ? err.message : String(err));
 
         } finally {
