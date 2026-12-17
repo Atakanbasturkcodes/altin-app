@@ -181,7 +181,7 @@
     // =========================================================
     // AYARLAR VE DEĞİŞKENLER
     // =========================================================
-    const PRICES_API_URL = "https://lucky-fog-c2bc.biyoata.workers.dev/api/prices";
+    const HAREM_PRICE_SOURCE = "Harem Altın live Socket.IO";
 
     let prices = {
         "CEYREK": 0,
@@ -247,10 +247,83 @@
     }
 
     // =========================================================
-    // FİYAT VERİSİ (Cloudflare Worker -> HEMENDOVIZ -> Harem Altın)
-    // Yalnızca uygulama açıldığında ve YENİLE'ye basıldığında çalışır.
-    // Otomatik yenileme veya yeniden bağlanma yoktur.
+    // HAREM ALTIN CANLI FİYAT AKIŞI
+    // Yalnızca uygulama açıldığında ve YENİLE'ye basıldığında bağlanır.
     // =========================================================
+    function readHaremPrices() {
+        return new Promise((resolve, reject) => {
+            let socket;
+            let settled = false;
+            const received = {};
+            const timeout = setTimeout(() => {
+                finish(reject, new Error("Harem Altın fiyatları zamanında gelmedi."));
+            }, 30000);
+
+            function finish(callback, value) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeout);
+                if (socket && socket.readyState < WebSocket.CLOSING) {
+                    socket.close();
+                }
+                callback(value);
+            }
+
+            try {
+                socket = new WebSocket("wss://socket.haremaltin.com/socket.io/?EIO=4&transport=websocket");
+            } catch (err) {
+                finish(reject, err);
+                return;
+            }
+
+            socket.addEventListener("open", () => {
+                socket.send("40");
+            }, { once: true });
+
+            socket.addEventListener("message", event => {
+                const message = String(event.data);
+                if (message === "2") {
+                    socket.send("3");
+                    return;
+                }
+                if (!message.startsWith("42")) return;
+
+                let packet;
+                try {
+                    packet = JSON.parse(message.slice(2));
+                } catch (_) {
+                    return;
+                }
+                if (packet[0] !== "price_changed" || !packet[1] || !packet[1].data) return;
+
+                Object.assign(received, packet[1].data);
+                const nextPrices = {
+                    CEYREK: Number(received.CEYREK_ESKI?.alis),
+                    YARIM: Number(received.YARIM_ESKI?.alis),
+                    TAM: Number(received.TEK_ESKI?.alis),
+                    ATA: Number(received.ATA_ESKI?.alis),
+                    GRAM: Number(received.KULCEALTIN?.alis)
+                };
+
+                if (Object.values(nextPrices).every(value => Number.isFinite(value) && value > 0)) {
+                    const updatedAt =
+                        received.CEYREK_ESKI?.tarih ||
+                        received.KULCEALTIN?.tarih ||
+                        new Date().toISOString();
+                    finish(resolve, { prices: nextPrices, updatedAt });
+                }
+            });
+
+            socket.addEventListener("error", () => {
+                finish(reject, new Error("Harem Altın bağlantısı kurulamadı."));
+            }, { once: true });
+
+            socket.addEventListener("close", () => {
+                if (!settled) finish(reject, new Error("Harem Altın bağlantısı kapandı."));
+            }, { once: true });
+        });
+    }
+
     async function fetchPrices() {
         if (requestInProgress) return;
         requestInProgress = true;
@@ -259,65 +332,24 @@
         const errorLabel = document.getElementById("error-label");
         const refreshButton = document.getElementById("refresh-btn");
 
-        statusLabel.innerText = "Veriler alınıyor...";
+        statusLabel.innerText = "Harem Altın verileri alınıyor...";
         statusLabel.style.color = "#b3b3b3";
         errorLabel.innerText = "";
         refreshButton.disabled = true;
 
         try {
-            const requestUrl = PRICES_API_URL + "?t=" + Date.now();
-            const response = await fetch(requestUrl, {
-                method: "GET",
-                cache: "no-store",
-                headers: {
-                    "Accept": "application/json"
-                }
-            });
-
-            const responseText = await response.text();
-            let payload;
-
-            try {
-                payload = JSON.parse(responseText);
-            } catch (_) {
-                throw new Error("Sunucudan geçerli JSON yanıtı alınamadı. HTTP " + response.status);
-            }
-
-            if (!response.ok) {
-                throw new Error(payload.detail || payload.message || ("HTTP " + response.status));
-            }
-
-            if (payload.ok !== true || !payload.data || typeof payload.data !== "object") {
-                throw new Error("Sunucu yanıtında beklenen fiyat verisi bulunamadı.");
-            }
-
-            const newPrices = {
-                "CEYREK": Number(payload.data.CEYREK),
-                "YARIM": Number(payload.data.YARIM),
-                "TAM": Number(payload.data.TAM),
-                "ATA": Number(payload.data.ATA),
-                "GRAM": Number(payload.data.GRAM)
-            };
-
-            for (const key of Object.keys(newPrices)) {
-                if (!Number.isFinite(newPrices[key]) || newPrices[key] <= 0) {
-                    throw new Error("Geçersiz veya eksik fiyat verisi: " + key);
-                }
-            }
-
-            prices = newPrices;
+            const result = await readHaremPrices();
+            prices = result.prices;
             connectedOnce = true;
             updateUI();
 
             statusLabel.innerText = "Veriler alındı!";
             statusLabel.style.color = "#33ff33";
             errorLabel.innerText = "";
-
         } catch (err) {
             statusLabel.innerText = "Veriler alınamadı!";
             statusLabel.style.color = "#ff3333";
             errorLabel.innerText = "Veri alma hatası: " + (err && err.message ? err.message : String(err));
-
         } finally {
             requestInProgress = false;
             refreshButton.disabled = false;
