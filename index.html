@@ -250,113 +250,18 @@
     // Opaque sandbox kökeninden açılır; Harem dış kökenli istekleri engelliyor.
     // Yalnızca açılışta ve YENİLE'ye basıldığında bağlanır.
     // =========================================================
-    function readHaremPrices() {
-        return new Promise((resolve, reject) => {
-            let frame = null;
-            let settled = false;
-
-            const timeout = setTimeout(() => {
-                finish(reject, new Error("Harem Altın fiyatları zamanında gelmedi."));
-            }, 30000);
-
-            function finish(callback, value) {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timeout);
-                window.removeEventListener("message", onMessage);
-                if (frame) frame.remove();
-                callback(value);
-            }
-
-            function onMessage(event) {
-                if (!frame || event.source !== frame.contentWindow || !event.data) return;
-
-                if (event.data.type === "harem-error") {
-                    finish(reject, new Error(event.data.message || "Harem Altın bağlantısı kurulamadı."));
-                    return;
-                }
-                if (event.data.type !== "harem-prices") return;
-
-                const nextPrices = event.data.prices;
-                if (!nextPrices || !Object.values(nextPrices).every(value => Number.isFinite(value) && value > 0)) {
-                    finish(reject, new Error("Harem Altın geçersiz fiyat verisi gönderdi."));
-                    return;
-                }
-                finish(resolve, {
-                    prices: nextPrices,
-                    updatedAt: event.data.updatedAt || new Date().toISOString()
-                });
-            }
-
-            frame = document.createElement("iframe");
-            frame.setAttribute("sandbox", "allow-scripts");
-            frame.setAttribute("aria-hidden", "true");
-            frame.tabIndex = -1;
-            frame.style.display = "none";
-            frame.srcdoc = `<!doctype html><meta charset="utf-8"><script>
-                let socket;
-                let received = {};
-                let sent = false;
-
-                function reportError(message) {
-                    if (!sent) parent.postMessage({ type: "harem-error", message }, "*");
-                }
-
-                try {
-                    socket = new WebSocket("wss://socket.haremaltin.com/socket.io/?EIO=4&transport=websocket");
-                } catch (error) {
-                    reportError(error && error.message ? error.message : String(error));
-                }
-
-                if (socket) {
-                    socket.addEventListener("open", () => socket.send("40"), { once: true });
-                    socket.addEventListener("message", event => {
-                        const message = String(event.data);
-                        if (message === "2") {
-                            socket.send("3");
-                            return;
-                        }
-                        if (!message.startsWith("42")) return;
-
-                        let packet;
-                        try {
-                            packet = JSON.parse(message.slice(2));
-                        } catch (_) {
-                            return;
-                        }
-                        if (packet[0] !== "price_changed" || !packet[1] || !packet[1].data) return;
-
-                        Object.assign(received, packet[1].data);
-                        const prices = {
-                            CEYREK: Number(received.CEYREK_ESKI && received.CEYREK_ESKI.alis),
-                            YARIM: Number(received.YARIM_ESKI && received.YARIM_ESKI.alis),
-                            TAM: Number(received.TEK_ESKI && received.TEK_ESKI.alis),
-                            ATA: Number(received.ATA_ESKI && received.ATA_ESKI.alis),
-                            GRAM: Number(received.KULCEALTIN && received.KULCEALTIN.alis)
-                        };
-
-                        if (!Object.values(prices).every(value => Number.isFinite(value) && value > 0)) return;
-                        sent = true;
-                        parent.postMessage({
-                            type: "harem-prices",
-                            prices,
-                            updatedAt: (received.CEYREK_ESKI && received.CEYREK_ESKI.tarih) ||
-                                (received.KULCEALTIN && received.KULCEALTIN.tarih) ||
-                                new Date().toISOString()
-                        }, "*");
-                        socket.close();
-                    });
-                    socket.addEventListener("error", () => {
-                        reportError("Harem Altın bağlantısı kurulamadı.");
-                    }, { once: true });
-                    socket.addEventListener("close", () => {
-                        if (!sent) reportError("Harem Altın bağlantısı kapandı.");
-                    }, { once: true });
-                }
-            <\/script>`;
-            window.addEventListener("message", onMessage);
-            document.body.appendChild(frame);
+    async function readHaremPrices() {
+        const response = await fetch("https://lucky-fog-c2bc.biyoata.workers.dev/api/prices", {
+            cache: "no-store"
         });
+        if (!response.ok) throw new Error("Fiyat API HTTP " + response.status);
+        const data = await response.json();
+        const nextPrices = data && data.prices;
+        const keys = ["CEYREK", "YARIM", "TAM", "ATA", "GRAM"];
+        if (!nextPrices || !keys.every(key => Number.isFinite(Number(nextPrices[key])) && Number(nextPrices[key]) > 0)) {
+            throw new Error(data && data.error ? data.error : "API geçerli fiyat göndermedi.");
+        }
+        return { prices: nextPrices, updatedAt: data.updatedAt || new Date().toISOString() };
     }
 
     async function fetchPrices() {
