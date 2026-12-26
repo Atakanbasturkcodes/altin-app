@@ -3,28 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Harem kaynaklı ücretsiz canlı fiyat testi</title>
+<title>Harem etiketli fiyat akışı — güncellik testi</title>
 <style>
 *{box-sizing:border-box}body{margin:0;padding:20px;background:#141414;color:#eee;font:15px Segoe UI,Arial,sans-serif}
-main{max-width:950px;margin:auto}h1{font-size:24px}.note{color:#bbb;line-height:1.5}
-button{padding:11px 18px;border:0;border-radius:7px;background:#2874e8;color:white;font-weight:700;cursor:pointer;margin:4px 8px 12px 0}
-button:disabled{opacity:.5;cursor:default}#summary{padding:12px;background:#292929;border-radius:8px;margin:14px 0}
+main{max-width:1000px;margin:auto}h1{font-size:24px}.note{color:#bbb;line-height:1.5}
+button{padding:11px 18px;border:0;border-radius:7px;background:#2874e8;color:#fff;font-weight:700;cursor:pointer;margin:4px 8px 12px 0}
+button:disabled{opacity:.5;cursor:default}#summary{padding:12px;background:#292929;border-radius:8px;margin:14px 0;font-weight:600}
 table{width:100%;border-collapse:collapse;margin-top:16px;background:#242424;border-radius:10px;overflow:hidden}
-th,td{padding:12px 10px;border-bottom:1px solid #444;text-align:right}
-th:first-child,td:first-child{text-align:left}th{background:#303030}.good{color:#54e879}.bad{color:#ff7777}.muted{color:#aaa;font-size:13px}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#050505;padding:12px;border-radius:8px;max-height:300px;overflow:auto;font-size:12px}
-@media(max-width:650px){body{padding:12px}th,td{padding:8px 4px;font-size:11px}.muted{font-size:11px}}
+th,td{padding:11px 9px;border-bottom:1px solid #444;text-align:right}
+th:first-child,td:first-child{text-align:left}th{background:#303030}.good{color:#54e879}.bad{color:#ff7777}.warn{color:#ffd45c}.muted{color:#aaa;font-size:13px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#050505;padding:12px;border-radius:8px;max-height:340px;overflow:auto;font-size:12px}
+@media(max-width:700px){body{padding:10px}th,td{padding:7px 4px;font-size:10px}.muted{font-size:11px}}
 </style>
 </head>
 <body><main>
-<h1>Harem Altın — Ücretsiz canlı fiyat akışı testi</h1>
-<p class="note">Düzeltilmiş test: SignalR için yalnızca WebSocket kullanılacak ve HTTP negotiate aşaması atlanacak. Bu, önceki "Failed to complete negotiation" hatasını ayrı olarak sınar. Harem sembol isimleri, BiQuote'un kendi Harem ürün sayfalarından doğrulandı. Mevcut Gold App ve Cloudflare Worker koduna dokunmaz.</p>
-<button id="connect">WebSocket ile bağlan</button><button id="disconnect" disabled>Bağlantıyı kes</button>
-<div id="summary">SignalR kütüphanesi yükleniyor…</div>
-<table><thead><tr><th>Ürün</th><th>Alış</th><th>Satış</th><th>Kaynak zamanı</th><th>Mesaj yaşı</th></tr></thead><tbody id="rows"></tbody></table>
+<h1>Harem etiketli fiyat akışı — güncellik testi</h1>
+<p class="note">BiQuote SignalR bağlantısı doğrudan WebSocket ile kurulur. Bu sayfa bağlantıyı, ReceiveTick mesajlarını ve sunucunun kaynak zamanını ayrı ayrı gösterir. BiQuote fiyatları Harem'in resmî API'si değildir; BiQuote'un Harem olarak etiketlediği üçüncü taraf fiyat akışıdır. Güncellik doğrulanmadan üretim uygulamasında kullanılmamalıdır.</p>
+<button id="connect">WebSocket ile bağlan</button><button id="disconnect" disabled>Bağlantıyı kes</button><button id="freshness">REST güncellik kontrolü</button>
+<div id="summary" class="warn">SignalR kütüphanesi yükleniyor…</div>
+<table><thead><tr><th>Ürün</th><th>Alış</th><th>Satış</th><th>Kaynak zamanı (İstanbul)</th><th>Veri yaşı</th><th>REST (allowStale=false)</th></tr></thead><tbody id="rows"></tbody></table>
 <p class="muted" id="last">Bağlantı henüz başlamadı.</p>
-<details><summary>Bağlantı günlüğü</summary><pre id="log"></pre></details>
-<p class="muted">Hub: wss://biquote.io/hubs/tick · Mod: WebSocket only + skipNegotiation · Olay: ReceiveTick</p>
+<details><summary>Bağlantı ve veri günlüğü</summary><pre id="log"></pre></details>
+<p class="muted">SignalR: wss://biquote.io/hubs/tick · Event: ReceiveTick · Symbols: *_HRM</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
 <script>
@@ -35,103 +35,121 @@ const symbols=[
  ["TAM (YENİ)","TAMYENI_HRM"],
  ["ATA (YENİ)","ATAYENI_HRM"]
 ];
-const summary=document.getElementById("summary"), rows=document.getElementById("rows"),
- logEl=document.getElementById("log"), connectBtn=document.getElementById("connect"),
- disconnectBtn=document.getElementById("disconnect"), last=document.getElementById("last");
+const summary=document.getElementById("summary"),rows=document.getElementById("rows"),logEl=document.getElementById("log"),
+ connectBtn=document.getElementById("connect"),disconnectBtn=document.getElementById("disconnect"),
+ last=document.getElementById("last"),freshBtn=document.getElementById("freshness");
 const allowed=new Set(symbols.map(x=>x[1]));
-let connection=null,received=0,seen=new Set();
+let connection=null,signalCount=0,snapshotCount=0,lastReceiveAt=null,receivedSymbols=new Set();
 const fmt=n=>Number.isFinite(Number(n))?Number(n).toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
 function log(label,data){
  const line="["+new Date().toLocaleTimeString("tr-TR")+"] "+label+(data===undefined?"":" "+(typeof data==="string"?data:JSON.stringify(data)));
- logEl.textContent=(line+"\n"+logEl.textContent).slice(0,14000);
+ logEl.textContent=(line+"\n"+logEl.textContent).slice(0,16000);
 }
-rows.innerHTML=symbols.map(([name,s])=>'<tr id="r-'+s+'"><td>'+name+'</td><td class="bid">—</td><td class="ask">—</td><td class="ts">—</td><td class="age">—</td></tr>').join("");
+rows.innerHTML=symbols.map(([name,s])=>'<tr id="r-'+s+'"><td>'+name+'</td><td class="bid">—</td><td class="ask">—</td><td class="ts">—</td><td class="age">—</td><td class="rest">kontrol edilmedi</td></tr>').join("");
+function renderStatus(){
+ if(!connection || connection.state!=="Connected"){
+  summary.textContent="SignalR bağlı değil. ReceiveTick: "+signalCount+" · Snapshot: "+snapshotCount;
+  summary.className="bad";return;
+ }
+ let oldCount=0,ages=[];
+ for(const s of receivedSymbols){
+  const tr=document.getElementById("r-"+s),a=tr.querySelector(".age").dataset.seconds;
+  if(a!==undefined){const n=Number(a);if(Number.isFinite(n)){ages.push(n);if(n>300)oldCount++;}}
+ }
+ if(signalCount>0 && ages.length>0 && oldCount===0){
+  summary.textContent="BAĞLI · ReceiveTick: "+signalCount+" · Snapshot: "+snapshotCount+" · Gösterilen fiyatların yaşı 5 dakikadan az";
+  summary.className="good";
+ }else if(signalCount>0 || snapshotCount>0){
+  summary.textContent="BAĞLANTI VAR, GÜNCELLİK SORUNLU/DOĞRULANMADI · ReceiveTick: "+signalCount+" · Snapshot: "+snapshotCount+" · 5 dk üzeri/eski: "+oldCount;
+  summary.className="bad";
+ }else{
+  summary.textContent="Abonelik kuruldu; henüz fiyat mesajı alınmadı.";
+  summary.className="warn";
+ }
+}
 function renderTick(tick,origin){
  if(!tick)return;
  const symbol=String(tick.symbol||"").toUpperCase();
- if(!allowed.has(symbol)) {log("ABONE_OLUNMAYAN_SEMBOL",tick);return;}
+ if(!allowed.has(symbol)){log("ABONE_OLUNMAYAN_SEMBOL",tick);return;}
  const tr=document.getElementById("r-"+symbol);
  const bid=Number(tick.bid),ask=Number(tick.ask);
  if(!Number.isFinite(bid)||!Number.isFinite(ask)){log("GEÇERSİZ_TICK",tick);return;}
  const ts=tick.timestamp||tick.lastQuoteAt||null;
  const parsed=ts?Date.parse(ts):NaN;
- const age=Number.isFinite(parsed)?Math.max(0,Math.round((Date.now()-parsed)/1000)):null;
+ const serverAge=Number(tick.quoteAgeSeconds);
+ const age=Number.isFinite(serverAge)?Math.max(0,serverAge):(Number.isFinite(parsed)?Math.max(0,Math.floor((Date.now()-parsed)/1000)):NaN);
  tr.querySelector(".bid").textContent=fmt(bid);
  tr.querySelector(".ask").textContent=fmt(ask);
- tr.querySelector(".ts").textContent=Number.isFinite(parsed)?new Date(parsed).toLocaleTimeString("tr-TR")+" UTC":(ts||"zaman yok");
- tr.querySelector(".age").textContent=age===null?"—":age+" sn";
- tr.querySelector(".age").className="age "+(age!==null&&age>15?"bad":"good");
- seen.add(symbol);received++;
- summary.textContent="CANLI AKIŞ · "+seen.size+"/5 sembol · alınan tick: "+received;
- summary.className="good";
- last.textContent="Son mesajı alma: "+new Date().toLocaleTimeString("tr-TR")+" · Kaynak olayı: "+origin;
+ tr.querySelector(".ts").textContent=Number.isFinite(parsed)
+   ?new Date(parsed).toLocaleString("tr-TR",{timeZone:"Europe/Istanbul"})+" (TR) · "+new Date(parsed).toISOString()
+   :(ts||"zaman alanı yok");
+ const ageEl=tr.querySelector(".age");
+ ageEl.textContent=Number.isFinite(age)?age.toLocaleString("tr-TR")+" sn ("+(age/86400).toFixed(2)+" gün)":"yaş hesaplanamadı";
+ ageEl.dataset.seconds=Number.isFinite(age)?String(age):"";
+ ageEl.className="age "+(Number.isFinite(age)&&age<=300?"good": "bad");
+ receivedSymbols.add(symbol);
+ if(origin==="ReceiveTick"){signalCount++;lastReceiveAt=new Date();}
+ else snapshotCount++;
+ last.textContent="Son ReceiveTick: "+(lastReceiveAt?lastReceiveAt.toLocaleTimeString("tr-TR"):"henüz yok")+" · Son işlenen mesaj: "+new Date().toLocaleTimeString("tr-TR")+" · Tür: "+origin;
+ log(origin,{symbol,bid,ask,timestamp:ts,quoteAgeSeconds:tick.quoteAgeSeconds,computedAgeSeconds:Number.isFinite(age)?age:null});
+ renderStatus();
 }
 async function snapshot(){
  for(const s of allowed){
   try{
    const tick=await connection.invoke("GetLatestTick",s);
-   if(tick)renderTick(tick,"GetLatestTick");
-   else log("SON_TICK_BOŞ",s);
-  }catch(e){log("SON_TICK_HATASI "+s,e.message);}
+   if(tick)renderTick(tick,"GetLatestTick snapshot");
+   else log("SNAPSHOT_BOŞ",s);
+  }catch(e){log("SNAPSHOT_HATASI "+s,e.message);}
  }
 }
 async function start(){
- if(typeof signalR==="undefined"){
-  summary.textContent="SignalR CDN kütüphanesi yüklenemedi.";
-  summary.className="bad";return;
- }
+ if(typeof signalR==="undefined"){summary.textContent="SignalR CDN yüklenemedi.";summary.className="bad";return;}
  if(connection){try{await connection.stop();}catch(e){}}
- received=0;seen.clear();logEl.textContent="";
- summary.textContent="Doğrudan WebSocket bağlantısı deneniyor (negotiate atlanıyor)…";
- summary.className="";
- connectBtn.disabled=true;
- connection=new signalR.HubConnectionBuilder()
-  .withUrl("https://biquote.io/hubs/tick",{
-    skipNegotiation:true,
-    transport:signalR.HttpTransportType.WebSockets,
-    withCredentials:false
-  })
-  .withAutomaticReconnect()
-  .configureLogging(signalR.LogLevel.Information)
-  .build();
+ signalCount=0;snapshotCount=0;receivedSymbols.clear();lastReceiveAt=null;logEl.textContent="";
+ connectBtn.disabled=true;summary.textContent="Doğrudan WebSocket bağlanıyor…";summary.className="warn";
+ connection=new signalR.HubConnectionBuilder().withUrl("https://biquote.io/hubs/tick",{
+  skipNegotiation:true,transport:signalR.HttpTransportType.WebSockets,withCredentials:false
+ }).withAutomaticReconnect().configureLogging(signalR.LogLevel.Warning).build();
  connection.on("ReceiveTick",tick=>renderTick(tick,"ReceiveTick"));
- connection.onreconnecting(err=>{summary.textContent="Bağlantı yeniden kuruluyor…";summary.className="bad";log("YENİDEN_BAĞLANIYOR",err?.message||"");});
- connection.onreconnected(async id=>{log("YENİDEN_BAĞLANDI",id);await subscribe();});
- connection.onclose(err=>{summary.textContent="Bağlantı kapandı: "+(err?.message||"");summary.className="bad";connectBtn.disabled=false;disconnectBtn.disabled=true;});
+ connection.onreconnecting(e=>{log("RECONNECTING",e?.message||"");summary.textContent="Bağlantı yeniden kuruluyor…";summary.className="bad";});
+ connection.onreconnected(async id=>{log("RECONNECTED",id);await subscribe();});
+ connection.onclose(e=>{log("CLOSED",e?.message||"");renderStatus();connectBtn.disabled=false;disconnectBtn.disabled=true;});
  try{
-  await connection.start();
-  log("WEBSOCKET_SIGNALR_BAĞLANDI",connection.connectionId||"doğrudan bağlantı");
-  summary.textContent="Bağlandı; Harem sembollerine abone olunuyor…";
-  summary.className="good";
-  await subscribe();
-  connectBtn.disabled=true;disconnectBtn.disabled=false;
- }catch(e){
-  summary.textContent="Doğrudan WebSocket bağlantısı başarısız: "+e.message;
-  summary.className="bad";log("WEBSOCKET_BAĞLANTI_HATASI",e.message);
-  connectBtn.disabled=false;disconnectBtn.disabled=true;
- }
+  await connection.start();log("WEBSOCKET_CONNECTED",connection.connectionId||"");
+  disconnectBtn.disabled=false;await subscribe();
+ }catch(e){summary.textContent="WebSocket bağlantı hatası: "+e.message;summary.className="bad";log("CONNECT_ERROR",e.message);connectBtn.disabled=false;}
 }
 async function subscribe(){
  try{
-  await connection.invoke("Subscribe",Array.from(allowed));
-  log("ABONELİK_OK",Array.from(allowed));
-  summary.textContent="Abonelik kuruldu; canlı fiyat mesajı bekleniyor…";
-  summary.className="good";
-  await snapshot();
- }catch(e){
-  log("ABONELİK_HATASI",e.message);
-  summary.textContent="SignalR bağlandı ancak Subscribe/GetLatestTick başarısız: "+e.message;
-  summary.className="bad";
- }
+  await connection.invoke("Subscribe",Array.from(allowed));log("SUBSCRIBE_OK",Array.from(allowed));
+  await snapshot();renderStatus();
+ }catch(e){summary.textContent="Abonelik hatası: "+e.message;summary.className="bad";log("SUBSCRIBE_ERROR",e.message);}
 }
-async function stop(){
- if(connection)await connection.stop();
- connection=null;connectBtn.disabled=false;disconnectBtn.disabled=true;
- summary.textContent="Bağlantı kesildi.";summary.className="";
- log("KULLANICI_BAĞLANTIYI_KESTİ");
+async function freshness(){
+ freshBtn.disabled=true;log("REST_FRESHNESS_CHECK_START");
+ await Promise.all(symbols.map(async ([name,s])=>{
+  const cell=document.querySelector("#r-"+s+" .rest");cell.textContent="kontrol ediliyor…";cell.className="rest warn";
+  try{
+   const res=await fetch("https://biquote.io/api/"+encodeURIComponent(s)+"?allowStale=false&_="+Date.now(),{cache:"no-store"});
+   const body=await res.text();
+   let data;try{data=JSON.parse(body)}catch{data={raw:body.slice(0,160)}}
+   if(res.ok){
+    const age=Number(data.quoteAgeSeconds);
+    cell.textContent="HTTP "+res.status+" · "+(Number.isFinite(age)?age+" sn":"200");
+    cell.className="rest "+(Number.isFinite(age)&&age<=300?"good":"bad");
+    log("REST_OK "+s,data);
+   }else{
+    cell.textContent="HTTP "+res.status+" · "+(data.message||data.error||"fiyat taze değil");
+    cell.className="rest bad";log("REST_"+res.status+" "+s,data);
+   }
+  }catch(e){cell.textContent="Fetch hatası: "+e.message;cell.className="rest bad";log("REST_FETCH_ERROR "+s,e.message);}
+ }));
+ freshBtn.disabled=false;log("REST_FRESHNESS_CHECK_END");
 }
 connectBtn.addEventListener("click",start);
-disconnectBtn.addEventListener("click",stop);
+disconnectBtn.addEventListener("click",async()=>{if(connection)await connection.stop();connection=null;connectBtn.disabled=false;disconnectBtn.disabled=true;summary.textContent="Bağlantı kullanıcı tarafından kesildi.";summary.className="warn";});
+freshBtn.addEventListener("click",freshness);
 start();
 </script>
 </body></html>
