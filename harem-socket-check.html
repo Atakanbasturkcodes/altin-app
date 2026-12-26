@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harem Altın Socket canlı bağlantı testi</title>
+<style>
+body{margin:0;padding:24px;background:#141414;color:#eee;font:16px Segoe UI,Arial,sans-serif}
+main{max-width:900px;margin:auto}h1{font-size:24px}
+#status{padding:14px;border-radius:8px;background:#333;margin:16px 0;font-weight:600}
+.ok{color:#58e77a}.bad{color:#ff7777}.wait{color:#ffd45c}
+button{padding:10px 16px;margin:6px 6px 12px 0;border:0;border-radius:6px;cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#050505;padding:16px;border-radius:8px;min-height:260px;max-height:65vh;overflow:auto}
+small{color:#aaa}
+</style>
+</head>
+<body>
+<main>
+<h1>Harem Altın — Canlı Socket.IO testi</h1>
+<div id="status" class="wait">Socket.IO kütüphanesi yükleniyor…</div>
+<p>Sunucu: <b>hrmsocketonly.haremaltin.com:443</b><br>Beklenen olay: <b>price_changed</b></p>
+<button id="reconnect">Yeniden bağlan</button><button id="disconnect">Bağlantıyı kes</button>
+<p><small>Bağlantı kurulması tek başına yeterli değildir. Fiyat mesajlarının ve mesaj zamanlarının aşağıda görünmesi gerekir.</small></p>
+<pre id="log"></pre>
+</main>
+<script src="https://cdn.socket.io/4.7.4/socket.io.min.js"></script>
+<script>
+const statusEl=document.getElementById("status");
+const logEl=document.getElementById("log");
+let socket=null, eventCount=0;
+function log(label,data){
+ const stamp=new Date().toLocaleTimeString("tr-TR");
+ const text="["+stamp+"] "+label+(data===undefined?"":"\n"+(typeof data==="string"?data:JSON.stringify(data,null,2)));
+ logEl.textContent=text+"\n\n"+logEl.textContent;
+}
+function connect(){
+ if(socket){try{socket.removeAllListeners();socket.disconnect();}catch(e){}}
+ eventCount=0;
+ if(typeof io!=="function"){
+  statusEl.textContent="Socket.IO kütüphanesi yüklenemedi. CDN erişimini kontrol edin.";
+  statusEl.className="bad"; log("LIBRARY_ERROR"); return;
+ }
+ statusEl.textContent="Harem Socket sunucusuna bağlanılıyor…";
+ statusEl.className="wait";
+ socket=io("https://hrmsocketonly.haremaltin.com:443",{
+  transports:["websocket","polling"],
+  upgrade:true,
+  reconnection:true,
+  reconnectionDelay:1500,
+  reconnectionDelayMax:5000,
+  reconnectionAttempts:10,
+  timeout:20000,
+  forceNew:true
+ });
+ socket.on("connect",()=>{
+  statusEl.textContent="Socket bağlantısı kuruldu; price_changed bekleniyor.";
+  statusEl.className="ok"; log("CONNECT", {id:socket.id,transport:socket.io.engine.transport.name});
+ });
+ socket.on("price_changed",data=>{
+  eventCount++;
+  statusEl.textContent="CANLI FİYAT MESAJI GELDİ — "+eventCount+" mesaj";
+  statusEl.className="ok"; log("PRICE_CHANGED #"+eventCount,data);
+ });
+ socket.on("connect_error",err=>{
+  statusEl.textContent="Bağlantı hatası: "+err.message;
+  statusEl.className="bad"; log("CONNECT_ERROR",{message:err.message,type:err.type,description:err.description});
+ });
+ socket.on("disconnect",reason=>{
+  statusEl.textContent="Bağlantı kesildi: "+reason;
+  statusEl.className="bad"; log("DISCONNECT",reason);
+ });
+ socket.io.on("error",err=>log("ENGINE_ERROR",String(err)));
+ socket.io.on("reconnect_attempt",n=>log("RECONNECT_ATTEMPT",n));
+ socket.io.on("reconnect",n=>log("RECONNECTED",n));
+}
+document.getElementById("reconnect").addEventListener("click",connect);
+document.getElementById("disconnect").addEventListener("click",()=>{
+ if(socket)socket.disconnect();
+ statusEl.textContent="Bağlantı kullanıcı tarafından kesildi.";
+ statusEl.className="wait";
+});
+connect();
+</script>
+</body>
+</html>
