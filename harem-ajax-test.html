@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Harem Altın AJAX bağlantı testi</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:20px;background:#141414;color:#eee;font:15px Segoe UI,Arial,sans-serif}
+main{max-width:900px;margin:auto}h1{font-size:24px}.note{color:#bbb;line-height:1.5}
+button{padding:11px 18px;border:0;border-radius:7px;background:#2874e8;color:#fff;font-weight:700;cursor:pointer}
+#status{padding:13px;background:#292929;border-radius:8px;margin:16px 0}
+.good{color:#58e879}.bad{color:#ff7777}.wait{color:#ffd45c}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#050505;padding:14px;border-radius:8px;min-height:260px;max-height:65vh;overflow:auto;font-size:12px}
+small{color:#aaa}
+</style>
+</head>
+<body><main>
+<h1>Harem Altın — Birinci taraf AJAX testi</h1>
+<p class="note">Bu sayfa Harem'in eski entegrasyon örneklerinde geçen altin/doviz AJAX yollarını Cloudflare Worker üzerinden sınar. Mevcut fiyat ekranına dokunmaz. Önce Worker'a <code>worker-harem-ajax-probe.js</code> dosyasını dağıtmak gerekir.</p>
+<button id="run">Yeniden test et</button>
+<div id="status" class="wait">Test bekleniyor…</div>
+<pre id="output">Henüz istek yapılmadı.</pre>
+<p><small>Worker testi: /api/harem-probe · Test edilen istekler: altin GET, altin POST, doviz POST.</small></p>
+</main>
+<script>
+const statusEl=document.getElementById("status");
+const output=document.getElementById("output");
+const API="https://lucky-fog-c2bc.biyoata.workers.dev/api/harem-probe";
+async function run(){
+ const button=document.getElementById("run");
+ button.disabled=true;statusEl.textContent="Harem uç noktaları sınanıyor…";statusEl.className="wait";
+ try{
+  const res=await fetch(API+"?t="+Date.now(),{cache:"no-store"});
+  const text=await res.text();
+  let data;try{data=JSON.parse(text)}catch{throw new Error("Worker JSON döndürmedi: HTTP "+res.status+" · "+text.slice(0,500))}
+  output.textContent=JSON.stringify(data,null,2);
+  const ok=(data.tests||[]).filter(x=>x.ok&&x.isJson).length;
+  statusEl.textContent="Worker yanıtı: HTTP "+res.status+" · Harem JSON yanıtı: "+ok+"/3";
+  statusEl.className=ok?"good":"bad";
+ }catch(e){
+  statusEl.textContent="Test başarısız: "+e.message;statusEl.className="bad";
+  output.textContent=String(e);
+ }finally{button.disabled=false;}
+}
+document.getElementById("run").addEventListener("click",run);
+run();
+</script>
+</body></html>
