@@ -250,25 +250,60 @@
     // Opaque sandbox kökeninden açılır; Harem dış kökenli istekleri engelliyor.
     // Yalnızca açılışta ve YENİLE'ye basıldığında bağlanır.
     // =========================================================
+    // AltınAPI REST — kullanıcı isteğiyle API anahtarı web koduna gömülüdür.
+    // Ücretsiz planda yalnızca sayfa açılışında ve YENİLE tıklamasında istek yapılır.
+    const ALTINAPI_KEY = "hapi_e97909a350dc409f915356b2dc897f8a";
+    const ALTINAPI_URL = "https://altinapi.com/api/v1/prices";
+
     async function readHaremPrices() {
-        const apiUrl = "https://lucky-fog-c2bc.biyoata.workers.dev/api/prices";
-        const response = await fetch(apiUrl + "?_=" + Date.now(), {
+        // Query parametre kimlik doğrulaması AltınAPI dokümantasyonunda desteklenir.
+        // Böylece X-API-Key özel başlığının oluşturacağı CORS preflight isteği önlenir.
+        const url = ALTINAPI_URL
+            + "?api_key=" + encodeURIComponent(ALTINAPI_KEY)
+            + "&_=" + Date.now();
+
+        const response = await fetch(url, {
             method: "GET",
             mode: "cors",
             credentials: "omit",
             cache: "no-store",
-            headers: {
-                "Accept": "application/json"
-            }
+            headers: { "Accept": "application/json" }
         });
-        if (!response.ok) throw new Error("Fiyat API HTTP " + response.status);
-        const data = await response.json();
-        const nextPrices = data && data.prices;
-        const keys = ["CEYREK", "YARIM", "TAM", "ATA", "GRAM"];
-        if (!nextPrices || !keys.every(key => Number.isFinite(Number(nextPrices[key])) && Number(nextPrices[key]) > 0)) {
-            throw new Error(data && data.error ? data.error : "API geçerli fiyat göndermedi.");
+
+        if (!response.ok) {
+            if (response.status === 401) throw new Error("API anahtarı geçersiz (HTTP 401).");
+            if (response.status === 429) throw new Error("AltınAPI ücretsiz istek sınırı aşıldı (HTTP 429).");
+            throw new Error("AltınAPI HTTP " + response.status);
         }
-        return { prices: nextPrices, updatedAt: data.updatedAt || new Date().toISOString() };
+
+        const payload = await response.json();
+        const records = Array.isArray(payload.data) ? payload.data : [];
+        if (!records.length) throw new Error("AltınAPI yanıtında fiyat listesi bulunamadı.");
+
+        const bySymbol = new Map(records.map(item => [String(item.symbol || "").toUpperCase(), item]));
+        const symbolMap = {
+            CEYREK: "CEYREK_ESKI",
+            YARIM: "YARIM_ESKI",
+            TAM: "TEK_ESKI",
+            ATA: "ATA_ESKI",
+            GRAM: "KULCEALTIN"
+        };
+
+        const nextPrices = {};
+        for (const [key, symbol] of Object.entries(symbolMap)) {
+            const item = bySymbol.get(symbol);
+            const bid = item ? Number(item.bid) : NaN;
+            if (!Number.isFinite(bid) || bid <= 0) {
+                throw new Error(symbol + " alış fiyatı API yanıtında bulunamadı.");
+            }
+            nextPrices[key] = bid;
+        }
+
+        return {
+            prices: nextPrices,
+            updatedAt: payload.updatedAt || new Date().toISOString(),
+            stale: payload.stale === true
+        };
     }
 
     async function fetchPrices() {
@@ -290,13 +325,14 @@
             connectedOnce = true;
             updateUI();
 
-            statusLabel.innerText = "Veriler alındı!";
-            statusLabel.style.color = "#33ff33";
+            const fetchedAt = new Date().toLocaleString("tr-TR");
+            statusLabel.innerText = (result.stale ? "Veriler alındı (kaynak verisi eski)!" : "Veriler alındı!") + " - " + fetchedAt;
+            statusLabel.style.color = result.stale ? "#ffbb66" : "#33ff33";
             errorLabel.innerText = "";
         } catch (err) {
             statusLabel.innerText = "Veriler alınamadı!";
             statusLabel.style.color = "#ff3333";
-            errorLabel.innerText = "Veri alma hatası: " + (err && err.message ? err.message : String(err));
+            errorLabel.innerText = "AltınAPI veri alma hatası: " + (err && err.message ? err.message : String(err));
         } finally {
             requestInProgress = false;
             refreshButton.disabled = false;
