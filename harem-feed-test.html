@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Harem etiketli fiyat akışı — güncellik testi</title>
+<title>Harem Altın — ESKİ tarihli ürünler canlı fiyat testi</title>
 <style>
 *{box-sizing:border-box}body{margin:0;padding:20px;background:#141414;color:#eee;font:15px Segoe UI,Arial,sans-serif}
 main{max-width:1000px;margin:auto}h1{font-size:24px}.note{color:#bbb;line-height:1.5}
@@ -18,22 +18,22 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#050505;padding:12px;
 </head>
 <body><main>
 <h1>Harem etiketli fiyat akışı — güncellik testi</h1>
-<p class="note">BiQuote SignalR bağlantısı doğrudan WebSocket ile kurulur. Bu sayfa bağlantıyı, ReceiveTick mesajlarını ve sunucunun kaynak zamanını ayrı ayrı gösterir. BiQuote fiyatları Harem'in resmî API'si değildir; BiQuote'un Harem olarak etiketlediği üçüncü taraf fiyat akışıdır. Güncellik doğrulanmadan üretim uygulamasında kullanılmamalıdır.</p>
+<p class="note">Bu test yalnızca istediğin ESKİ tarihli ürünleri izler: eski çeyrek, eski yarım, eski tam ve eski ata. Gram altın ortak kalemdir. BiQuote SignalR bağlantısı doğrudan WebSocket ile kurulur. BiQuote resmî Harem API'si değildir; Harem olarak etiketlediği üçüncü taraf fiyat akışıdır. Veri yaşı 5 dakikayı aşarsa güncel kabul edilmez.</p>
 <button id="connect">WebSocket ile bağlan</button><button id="disconnect" disabled>Bağlantıyı kes</button><button id="freshness">REST güncellik kontrolü</button>
 <div id="summary" class="warn">SignalR kütüphanesi yükleniyor…</div>
 <table><thead><tr><th>Ürün</th><th>Alış</th><th>Satış</th><th>Kaynak zamanı (İstanbul)</th><th>Veri yaşı</th><th>REST (allowStale=false)</th></tr></thead><tbody id="rows"></tbody></table>
 <p class="muted" id="last">Bağlantı henüz başlamadı.</p>
 <details><summary>Bağlantı ve veri günlüğü</summary><pre id="log"></pre></details>
-<p class="muted">SignalR: wss://biquote.io/hubs/tick · Event: ReceiveTick · Symbols: *_HRM</p>
+<p class="muted">SignalR: wss://biquote.io/hubs/tick · Event: ReceiveTick · Symbols: GRAMALTINTRY_HRM, CEYREKESKI_HRM, YARIMESKI_HRM, TAMESKI_HRM, ATAESKI_HRM</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
 <script>
 const symbols=[
  ["GRAM","GRAMALTINTRY_HRM"],
- ["ÇEYREK (YENİ)","CEYREKYENI_HRM"],
- ["YARIM (YENİ)","YARIMYENI_HRM"],
- ["TAM (YENİ)","TAMYENI_HRM"],
- ["ATA (YENİ)","ATAYENI_HRM"]
+ ["ÇEYREK (ESKİ)","CEYREKESKI_HRM"],
+ ["YARIM (ESKİ)","YARIMESKI_HRM"],
+ ["TAM (ESKİ)","TAMESKI_HRM"],
+ ["ATA (ESKİ)","ATAESKI_HRM"]
 ];
 const summary=document.getElementById("summary"),rows=document.getElementById("rows"),logEl=document.getElementById("log"),
  connectBtn=document.getElementById("connect"),disconnectBtn=document.getElementById("disconnect"),
