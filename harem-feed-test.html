@@ -3,69 +3,131 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Harem kaynaklı ücretsiz fiyat akışı testi</title>
+<title>Harem kaynaklı canlı fiyat akışı testi</title>
 <style>
 *{box-sizing:border-box}body{margin:0;padding:20px;background:#141414;color:#eee;font:15px Segoe UI,Arial,sans-serif}
-main{max-width:900px;margin:auto}h1{font-size:24px}.note{color:#bbb;line-height:1.5}
-button{padding:11px 18px;border:0;border-radius:7px;background:#2874e8;color:white;font-weight:700;cursor:pointer}
+main{max-width:950px;margin:auto}h1{font-size:24px}.note{color:#bbb;line-height:1.5}
+button{padding:11px 18px;border:0;border-radius:7px;background:#2874e8;color:white;font-weight:700;cursor:pointer;margin:4px 8px 12px 0}
+button:disabled{opacity:.5;cursor:default}#summary{padding:12px;background:#292929;border-radius:8px;margin:14px 0}
 table{width:100%;border-collapse:collapse;margin-top:16px;background:#242424;border-radius:10px;overflow:hidden}
 th,td{padding:12px 10px;border-bottom:1px solid #444;text-align:right}
-th:first-child,td:first-child{text-align:left}th{background:#303030}
-.good{color:#54e879}.bad{color:#ff7777}.muted{color:#aaa;font-size:13px}
-#summary{padding:12px;background:#292929;border-radius:8px;margin:14px 0}
-@media(max-width:600px){body{padding:12px}th,td{padding:9px 5px;font-size:12px}.muted{font-size:11px}}
+th:first-child,td:first-child{text-align:left}th{background:#303030}.good{color:#54e879}.bad{color:#ff7777}.muted{color:#aaa;font-size:13px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#050505;padding:12px;border-radius:8px;max-height:260px;overflow:auto;font-size:12px}
+@media(max-width:650px){body{padding:12px}th,td{padding:8px 4px;font-size:11px}.muted{font-size:11px}}
 </style>
 </head>
 <body><main>
-<h1>Harem Altın — Ücretsiz veri akışı doğrulaması</h1>
-<p class="note">Bu bağımsız test, Harem Altın kaynaklı olarak listelenen ücretsiz Biquote JSON uç noktalarını okur. Mevcut Gold App ve Cloudflare Worker koduna dokunmaz. Her 3 saniyede bir yeni istek gönderir.</p>
-<button id="refresh">Şimdi yenile</button>
-<div id="summary">Veri bekleniyor…</div>
-<table><thead><tr><th>Ürün</th><th>Alış (bid)</th><th>Satış (ask)</th><th>Kaynak zamanı</th><th>Yaş</th></tr></thead><tbody id="rows"></tbody></table>
-<p class="muted" id="last"></p>
-<p class="muted">Kaynak uç noktaları: biquote.io/api/GRAMALTINTRY_HRM, CEYREKYENI_HRM, YARIMYENI_HRM, TAMYENI_HRM, ATAYENI_HRM</p>
+<h1>Harem Altın — Canlı fiyat akışı doğrulaması</h1>
+<p class="note">Önceki REST denemesi HTTP 404 döndürdü. Bu sürüm, biquote dokümantasyonunda belirtilen SignalR canlı akışını kullanır. Harem kaynaklı beş sembole abone olur; polling yapmaz. Mevcut Gold App ve Cloudflare Worker koduna dokunmaz.</p>
+<button id="connect">Bağlan</button><button id="disconnect" disabled>Bağlantıyı kes</button>
+<div id="summary">SignalR kütüphanesi yükleniyor…</div>
+<table><thead><tr><th>Ürün</th><th>Alış</th><th>Satış</th><th>Kaynak zamanı</th><th>Mesaj yaşı</th></tr></thead><tbody id="rows"></tbody></table>
+<p class="muted" id="last">Bağlantı henüz başlamadı.</p>
+<details><summary>Bağlantı günlüğü</summary><pre id="log"></pre></details>
+<p class="muted">Hub: https://biquote.io/hubs/tick · Olay: ReceiveTick · Abonelik: Subscribe(symbols)</p>
 </main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
 <script>
-const items=[
- ["GRAM","GRAMALTINTRY_HRM"],
- ["ÇEYREK (YENİ)","CEYREKYENI_HRM"],
- ["YARIM (YENİ)","YARIMYENI_HRM"],
- ["TAM (YENİ)","TAMYENI_HRM"],
- ["ATA (YENİ)","ATAYENI_HRM"]
+const symbols = [
+  ["GRAM","GRAMALTINTRY_HRM"],
+  ["ÇEYREK (YENİ)","CEYREKYENI_HRM"],
+  ["YARIM (YENİ)","YARIMYENI_HRM"],
+  ["TAM (YENİ)","TAMYENI_HRM"],
+  ["ATA (YENİ)","ATAYENI_HRM"]
 ];
-const rows=document.getElementById("rows"),summary=document.getElementById("summary"),last=document.getElementById("last");
+const summary=document.getElementById("summary");
+const rows=document.getElementById("rows");
+const logEl=document.getElementById("log");
+const connectBtn=document.getElementById("connect");
+const disconnectBtn=document.getElementById("disconnect");
+const last=document.getElementById("last");
+const allowed=new Set(symbols.map(x=>x[1]));
+const state=new Map();
+let connection=null,received=0;
 const fmt=n=>Number.isFinite(Number(n))?Number(n).toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2}):"—";
-const state={};
-rows.innerHTML=items.map(([name,s])=>'<tr id="r-'+s+'"><td>'+name+'</td><td class="bid">—</td><td class="ask">—</td><td class="ts">—</td><td class="age">—</td></tr>').join("");
-async function update(){
- document.getElementById("refresh").disabled=true;
- let failures=0,received=0;
- await Promise.all(items.map(async ([name,symbol])=>{
-  const tr=document.getElementById("r-"+symbol);
-  try{
-   const res=await fetch("https://biquote.io/api/"+symbol+"?_"+Date.now(),{cache:"no-store",mode:"cors"});
-   if(!res.ok)throw new Error("HTTP "+res.status);
-   const d=await res.json();
-   if(!Number.isFinite(Number(d.bid))||!Number.isFinite(Number(d.ask)))throw new Error("bid/ask alanı yok: "+JSON.stringify(d).slice(0,180));
-   const ts=d.timestamp||d.lastQuoteAt||d.time||"zaman alanı yok";
-   const age=Number.isFinite(Number(d.quoteAgeSeconds))?Number(d.quoteAgeSeconds):null;
-   const old=state[symbol];
-   state[symbol]={bid:Number(d.bid),ask:Number(d.ask),timestamp:ts};
-   tr.querySelector(".bid").textContent=fmt(d.bid);
-   tr.querySelector(".ask").textContent=fmt(d.ask);
-   tr.querySelector(".ts").textContent=String(ts).replace("T"," ").replace("Z"," UTC");
-   tr.querySelector(".age").textContent=age===null?"—":age+" sn";
-   tr.querySelector(".age").className="age "+(age!==null&&age>10?"bad":"good");
-   received++;
-  }catch(e){failures++;tr.querySelector(".ts").textContent=e.message;tr.querySelector(".ts").className="ts bad";}
- }));
- const now=new Date().toLocaleTimeString("tr-TR");
- summary.textContent="Başarılı: "+received+"/5 · Hata: "+failures+" · Son kontrol: "+now;
- summary.className=failures?"bad":"good";
- last.textContent="Tarayıcıdan son istek zamanı: "+new Date().toISOString()+" · Fiyat/timestamp değişmiyorsa kaynak akışı sabit veya gecikmeli olabilir.";
- document.getElementById("refresh").disabled=false;
+function log(label,data){
+ const line="["+new Date().toLocaleTimeString("tr-TR")+"] "+label+(data===undefined?"":" "+(typeof data==="string"?data:JSON.stringify(data)));
+ logEl.textContent=(line+"\n"+logEl.textContent).slice(0,12000);
 }
-document.getElementById("refresh").addEventListener("click",update);
-update();
-setInterval(update,3000);
-</script></body></html>
+rows.innerHTML=symbols.map(([name,s])=>'<tr id="r-'+s+'"><td>'+name+'</td><td class="bid">—</td><td class="ask">—</td><td class="ts">—</td><td class="age">—</td></tr>').join("");
+function renderTick(tick,origin){
+ if(!tick || !allowed.has(String(tick.symbol||"").toUpperCase())) return;
+ const symbol=String(tick.symbol).toUpperCase();
+ const tr=document.getElementById("r-"+symbol);
+ const bid=Number(tick.bid),ask=Number(tick.ask);
+ if(!Number.isFinite(bid)||!Number.isFinite(ask)) {log("GEÇERSİZ_TICK",tick);return;}
+ const ts=tick.timestamp||tick.lastQuoteAt||null;
+ const age=ts?Math.max(0,Math.round((Date.now()-Date.parse(ts))/1000)):null;
+ tr.querySelector(".bid").textContent=fmt(bid);
+ tr.querySelector(".ask").textContent=fmt(ask);
+ tr.querySelector(".ts").textContent=ts?new Date(ts).toLocaleTimeString("tr-TR")+" UTC":"zaman yok";
+ tr.querySelector(".age").textContent=age===null?"—":age+" sn";
+ tr.querySelector(".age").className="age "+(age!==null&&age>15?"bad":"good");
+ state.set(symbol,{bid,ask,ts});
+ received++;
+ summary.textContent="BAĞLI · "+state.size+"/5 sembolde veri var · alınan tick: "+received;
+ summary.className="good";
+ last.textContent="Son mesajı alma: "+new Date().toLocaleTimeString("tr-TR")+" · Tür: "+origin;
+}
+async function snapshot(){
+ for(const s of allowed){
+  try{
+   const tick=await connection.invoke("GetLatestTick",s);
+   if(tick)renderTick(tick,"GetLatestTick");
+   else log("SON_TICK_BOŞ",s);
+  }catch(e){log("SON_TICK_HATASI "+s,e.message);}
+ }
+}
+async function start(){
+ if(typeof signalR==="undefined"){
+  summary.textContent="SignalR kütüphanesi yüklenemedi (CDN).";
+  summary.className="bad";return;
+ }
+ if(connection) {try{await connection.stop();}catch(e){}}
+ received=0;state.clear();
+ summary.textContent="SignalR sunucusuna bağlanılıyor…";
+ summary.className="";
+ connectBtn.disabled=true;
+ connection=new signalR.HubConnectionBuilder()
+  .withUrl("https://biquote.io/hubs/tick")
+  .withAutomaticReconnect()
+  .build();
+ connection.on("ReceiveTick",tick=>renderTick(tick,"ReceiveTick"));
+ connection.onreconnecting(err=>{summary.textContent="Bağlantı yeniden kuruluyor…";summary.className="bad";log("YENİDEN_BAĞLANIYOR",err?.message||"");});
+ connection.onreconnected(async id=>{log("YENİDEN_BAĞLANDI",id);await subscribe();});
+ connection.onclose(err=>{summary.textContent="Bağlantı kapandı: "+(err?.message||"");summary.className="bad";connectBtn.disabled=false;disconnectBtn.disabled=true;});
+ try{
+  await connection.start();
+  log("SIGNALR_BAĞLANDI",connection.connectionId||"");
+  await subscribe();
+  connectBtn.disabled=true;disconnectBtn.disabled=false;
+ }catch(e){
+  summary.textContent="Bağlantı hatası: "+e.message;
+  summary.className="bad";log("BAĞLANTI_HATASI",e.message);
+  connectBtn.disabled=false;disconnectBtn.disabled=true;
+ }
+}
+async function subscribe(){
+ try{
+  await connection.invoke("Subscribe",Array.from(allowed));
+  log("ABONELİK_OK",Array.from(allowed));
+  summary.textContent="Bağlantı kuruldu; Harem sembollerinden tick bekleniyor…";
+  summary.className="good";
+  await snapshot();
+ }catch(e){
+  log("ABONELİK_HATASI",e.message);
+  summary.textContent="Bağlandı ancak Subscribe/GetLatestTick başarısız: "+e.message;
+  summary.className="bad";
+ }
+}
+async function stop(){
+ if(connection) await connection.stop();
+ connection=null;connectBtn.disabled=false;disconnectBtn.disabled=true;
+ summary.textContent="Bağlantı kesildi.";summary.className="";
+ log("KULLANICI_BAĞLANTIYI_KESTİ");
+}
+connectBtn.addEventListener("click",start);
+disconnectBtn.addEventListener("click",stop);
+start();
+</script>
+</body></html>
