@@ -250,19 +250,13 @@
     // Opaque sandbox kökeninden açılır; Harem dış kökenli istekleri engelliyor.
     // Yalnızca açılışta ve YENİLE'ye basıldığında bağlanır.
     // =========================================================
-    // AltınAPI REST — kullanıcı isteğiyle API anahtarı web koduna gömülüdür.
-    // Ücretsiz planda yalnızca sayfa açılışında ve YENİLE tıklamasında istek yapılır.
-    const ALTINAPI_KEY = "hapi_e97909a350dc409f915356b2dc897f8a";
-    const ALTINAPI_URL = "https://altinapi.com/api/v1/prices";
+    // AltınAPI'ye Cloudflare Worker aracılığıyla erişilir.
+    // Böylece GitHub Pages kaynaklı CORS engeli aşılır ve API anahtarı
+    // herkese açık web sayfasının JavaScript kodunda tutulmaz.
+    const PRICE_PROXY_URL = "https://lucky-fog-c2bc.biyoata.workers.dev/api/prices";
 
-    async function readHaremPrices() {
-        // Query parametre kimlik doğrulaması AltınAPI dokümantasyonunda desteklenir.
-        // Böylece X-API-Key özel başlığının oluşturacağı CORS preflight isteği önlenir.
-        const url = ALTINAPI_URL
-            + "?api_key=" + encodeURIComponent(ALTINAPI_KEY)
-            + "&_=" + Date.now();
-
-        const response = await fetch(url, {
+    async function readPriceSnapshot() {
+        const response = await fetch(PRICE_PROXY_URL + "?_=" + Date.now(), {
             method: "GET",
             mode: "cors",
             credentials: "omit",
@@ -270,33 +264,22 @@
             headers: { "Accept": "application/json" }
         });
 
-        if (!response.ok) {
-            if (response.status === 401) throw new Error("API anahtarı geçersiz (HTTP 401).");
-            if (response.status === 429) throw new Error("AltınAPI ücretsiz istek sınırı aşıldı (HTTP 429).");
-            throw new Error("AltınAPI HTTP " + response.status);
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload || payload.success !== true) {
+            const detail = payload
+                ? [payload.error, payload.detail, Array.isArray(payload.missing) ? "Eksik: " + payload.missing.join(", ") : ""].filter(Boolean).join(" — ")
+                : "Sunucu geçerli JSON yanıtı döndürmedi.";
+            throw new Error(detail || "Fiyat servisi HTTP " + response.status);
         }
 
-        const payload = await response.json();
-        const records = Array.isArray(payload.data) ? payload.data : [];
-        if (!records.length) throw new Error("AltınAPI yanıtında fiyat listesi bulunamadı.");
-
-        const bySymbol = new Map(records.map(item => [String(item.symbol || "").toUpperCase(), item]));
-        const symbolMap = {
-            CEYREK: "CEYREK_ESKI",
-            YARIM: "YARIM_ESKI",
-            TAM: "TEK_ESKI",
-            ATA: "ATA_ESKI",
-            GRAM: "KULCEALTIN"
-        };
-
+        const sourcePrices = payload.prices || {};
         const nextPrices = {};
-        for (const [key, symbol] of Object.entries(symbolMap)) {
-            const item = bySymbol.get(symbol);
-            const bid = item ? Number(item.bid) : NaN;
-            if (!Number.isFinite(bid) || bid <= 0) {
-                throw new Error(symbol + " alış fiyatı API yanıtında bulunamadı.");
+        for (const key of ["CEYREK", "YARIM", "TAM", "ATA", "GRAM"]) {
+            const value = Number(sourcePrices[key]);
+            if (!Number.isFinite(value) || value <= 0) {
+                throw new Error(key + " alış fiyatı yanıtta bulunamadı.");
             }
-            nextPrices[key] = bid;
+            nextPrices[key] = value;
         }
 
         return {
@@ -320,7 +303,7 @@
         refreshButton.disabled = true;
 
         try {
-            const result = await readHaremPrices();
+            const result = await readPriceSnapshot();
             prices = result.prices;
             connectedOnce = true;
             updateUI();
